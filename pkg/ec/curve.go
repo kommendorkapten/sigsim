@@ -2,34 +2,50 @@
 package ec
 
 import (
-	"context"
 	"crypto/rand"
 	"fmt"
-	"math"
 	"math/big"
-	"time"
 
 	"github.com/kommendorkapten/sigsim/pkg/field"
-	smath "github.com/kommendorkapten/sigsim/pkg/math"
 )
 
-var Parallel int64 = 2
+var Parallel int64 = 4
 
 // Point represents a point on a curve.
 // If the point is the identity element, Inf is set to true.
 type Point struct {
-	X   int64
-	Y   int64
+	X   *big.Int
+	Y   *big.Int
 	Inf bool
 }
 
+func NewPointInt64(x, y int64) Point {
+	return Point{
+		X: big.NewInt(x),
+		Y: big.NewInt(y),
+	}
+}
+
 // Equal test if two points are qual.
-func (p Point) Equal(cmp Point) bool {
-	if p.X != cmp.X {
+func (p *Point) Equal(cmp Point) bool {
+	if p.X == nil ||
+		p.Y == nil ||
+		cmp.X == nil ||
+		cmp.Y == nil {
+		// This can only happen if at least one point is the
+		// infinity
+
+		if !p.Inf {
+			return false
+		}
+		return p.Inf == cmp.Inf
+	}
+
+	if p.X.Cmp(cmp.X) != 0 {
 		return false
 	}
 
-	if p.Y != cmp.Y {
+	if p.Y.Cmp(cmp.Y) != 0 {
 		return false
 	}
 
@@ -40,15 +56,15 @@ func (p Point) Equal(cmp Point) bool {
 // the following equation Y^2 = X^3 + ax + b
 type Curve struct {
 	F  *field.Finite
-	A  int64 // A parameter
-	B  int64 // B parameter
-	G  Point // Generator point
-	N  int64 // Order of the generator point
-	BS int   // Bitsize of the underlying field
+	A  *big.Int // A parameter
+	B  *big.Int // B parameter
+	G  Point    // Generator point
+	N  *big.Int // Order of the generator point
+	BS int      // Bitsize of the underlying cyclic group
 }
 
 func (c *Curve) String() string {
-	return fmt.Sprintf("%d %d %d %+v %d %d",
+	return fmt.Sprintf("%v %v %v %+v %v %d",
 		c.F.P(),
 		c.A,
 		c.B,
@@ -59,28 +75,96 @@ func (c *Curve) String() string {
 }
 
 // DemoCurve25 is a simple curve over a field of bitlength 25.
-// Count points takes 43 seconds
-var DemoCurve25 = &Curve{
-	F: field.NewFinite(33489583),
-	A: -3 + 33489583,
-	B: 3411011,
-	G: Point{
-		X: 12272011,
-		Y: 8490180,
-	},
-	N:  33480829,
-	BS: 25,
+// Cofactor is 1.
+func DemoCurve25() *Curve {
+	return &Curve{
+		F: field.NewFinite(big.NewInt(33489583)),
+		A: big.NewInt(-3 + 33489583),
+		B: big.NewInt(3411011),
+		G: Point{
+			X: big.NewInt(12272011),
+			Y: big.NewInt(8490180),
+		},
+		N: big.NewInt(33480829),
+		BS: 25,
+	}
 }
 
-// DemoCurve63 is a simple curve over a field of bitlength 63.
-var DemoCurve63 = &Curve{
-	F: field.NewFinite(8527849010035426663),
+func DemoCurve33() *Curve {
+	return &Curve{
+		F: field.NewFinite(big.NewInt(6978607847)),
+		A: big.NewInt(-3 + 6978607847),
+		B: big.NewInt(171221),
+		G: Point{
+			X: big.NewInt(4144892664),
+			Y: big.NewInt(1566246518),
+		},
+		N: big.NewInt(6978671083),
+		BS: 33,
+	}
+}
+
+func NistP256() *Curve {
+	var p  = "ffffffff00000001000000000000000000000000ffffffffffffffffffffffff"
+	// -3 written in a funny way
+	var a  = "ffffffff00000001000000000000000000000000fffffffffffffffffffffffc"
+	var b  = "5ac635d8aa3a93e7b3ebbd55769886bc651d06b0cc53b0f63bce3c3e27d2604b"
+	var gx = "6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296"
+	var gy = "4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5"
+	var o  = "ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551"
+	var z1 = new(big.Int)
+	var z2 = new(big.Int)
+	var c *Curve
+	var ok bool
+	var err error
+
+	_, ok = z1.SetString(p, 16)
+	var f = field.NewFinite(z1)
+
+	_, ok = z1.SetString(a, 16)
+	if !ok {
+		panic(a)
+	}
+	_, ok = z2.SetString(b, 16)
+	if !ok {
+		panic(b)
+	}
+
+	c, err = NewCurve(f, z1, z2)
+	if err != nil {
+		panic(err)
+	}
+
+	_, ok = z1.SetString(gx, 16)
+	if !ok {
+		panic(gx)
+	}
+	_, ok = z2.SetString(gy, 16)
+	if !ok {
+		panic(gy)
+	}
+
+	var pt = Point{
+		X: new(big.Int).Set(z1),
+		Y: new(big.Int).Set(z2),
+	}
+
+	_, ok = z1.SetString(o, 16)
+	if !ok {
+		panic(o)
+	}
+	err = c.SetGenerator(pt, z1)
+	if err != nil {
+		panic(err)
+	}
+
+	return c
 }
 
 // NewCurve returns a Weierstrass curve over the finite field, using the
-// provided a and b parameters. A _should_ be -3. If the curve's
+// provided a and b parameters. A should be -3. If the curve's
 // discriminant is zero, an error is returned.
-func NewCurve(f *field.Finite, a, b int64) (*Curve, error) {
+func NewCurve(f *field.Finite, a, b *big.Int) (*Curve, error) {
 	if !f.Element(a) {
 		return nil, fmt.Errorf(
 			"a: %d is not an element of provided field",
@@ -95,21 +179,10 @@ func NewCurve(f *field.Finite, a, b int64) (*Curve, error) {
 		)
 	}
 
-	var bs int
-
-	for i := field.BitLength - 1; i > 0; i-- {
-		if (f.P() & (1 << i)) != 0 {
-			bs = i + 1
-
-			break
-		}
-	}
-
 	var c = &Curve{
 		F:  f,
-		A:  a,
-		B:  b,
-		BS: bs,
+		A:  new(big.Int).Set(a),
+		B:  new(big.Int).Set(b),
 	}
 	// The discriminant must be non-zero
 	var discriminant = c.Discriminant()
@@ -123,6 +196,18 @@ func NewCurve(f *field.Finite, a, b int64) (*Curve, error) {
 	return c, nil
 }
 
+func (c *Curve) SetGenerator(g Point, n *big.Int) error {
+	if !c.Valid(g) {
+		return fmt.Errorf("invalid point %+v", g)
+	}
+
+	c.G = g
+	c.N = new(big.Int).Set(n)
+	c.BS = n.BitLen()
+
+	return nil
+}
+
 // Discriminant computes the discriminant of the curve.
 // nolint: lll
 // nolint: revive
@@ -131,144 +216,36 @@ func NewCurve(f *field.Finite, a, b int64) (*Curve, error) {
 // for more details.
 func (c *Curve) Discriminant() *big.Int {
 	var discriminant big.Int
-	var p = big.NewInt(c.A)
-	p.Exp(p, big.NewInt(3), nil)
-	discriminant.Mul(big.NewInt(4), p)
-	p.SetInt64(c.B)
-	p.Exp(p, big.NewInt(2), nil)
-	p.Mul(big.NewInt(27), p)
-	discriminant.Add(&discriminant, p)
+	var p big.Int
+	p.Set(c.A)
+
+	p.Exp(&p, big.NewInt(3), nil)
+	discriminant.Mul(big.NewInt(4), &p)
+	p.Set(c.B)
+	p.Exp(&p, big.NewInt(2), nil)
+	p.Mul(big.NewInt(27), &p)
+	discriminant.Add(&discriminant, &p)
 
 	return &discriminant
 }
 
-// Verify verifies all the parameters of the curve.
-func (c *Curve) Verify() error {
-	// Is the underlying field a prime
-	var p = big.NewInt(c.F.P())
-	if !p.ProbablyPrime(256) {
-		return fmt.Errorf("field order %d is not prime", c.F.P())
-	}
-
-	if c.Discriminant().BitLen() == 0 {
-		return fmt.Errorf("discriminant is non-zero")
-	}
-
-	// Is generator point on curve
-	if !c.Valid(c.G) {
-		return fmt.Errorf("generator point is not on curve")
-	}
-
-	// Verify order of the point
-	var order = c.Order(c.G)
-	if order != c.N {
-		return fmt.Errorf("invalid order for generator point %d, expected %d",
-			order, c.N)
-	}
-
-	p = big.NewInt(c.N)
-	if !p.ProbablyPrime(256) {
-		return fmt.Errorf("curve order %d is not prime", c.N)
-	}
-
-	// Verify the bitsize of the order
-	if p.BitLen() != c.BS {
-		return fmt.Errorf("bitlength %d for curver order does not match %d",
-			p.BitLen(), c.BS)
-	}
-
-	return nil
-}
-
-// Points calculates and returns all points on the curve.
-// This function can take long time to finish, use with caution.
-func (c *Curve) Points() []Point {
-	var points = map[Point]struct{}{}
-	var canSquareRoot = (c.F.P() % 4) == 3
-
-	// Add the infinity point
-	points[Point{Inf: true}] = struct{}{}
-
-	var x, y int64
-	for x = 0; x < c.F.P(); x++ {
-		if canSquareRoot {
-			var err error
-			if y, err = c.Y(x); err == nil {
-				var p = Point{X: x, Y: y}
-				var valid = c.Valid(p)
-
-				if valid {
-					// both (x, y) and (x, -y) are valid
-					points[p] = struct{}{}
-					if p.Y > 0 {
-						p.Y = -p.Y + c.F.P()
-						points[p] = struct{}{}
-					}
-				}
-			}
-
-			continue
-		}
-
-		for y = 0; y < c.F.P(); y++ {
-			var p = Point{X: x, Y: y}
-			var valid = c.Valid(p)
-			if valid {
-				points[p] = struct{}{}
-			}
-		}
-	}
-
-	var res = make([]Point, 0, len(points))
-	for p := range points {
-		res = append(res, p)
-	}
-
-	return res
-}
-
-// CountPoints using baby-step giant-step
-// https://en.wikipedia.org/wiki/Counting_points_on_elliptic_curves
-func (c *Curve) CountPoints() int64 {
-	var f = math.Sqrt(float64(c.F.P()))
-	var sq = int64(math.Ceil(f))
-	var nMin = c.F.P() + 1 - 2 * sq
-	var nMax = c.F.P() + 1 + 2 * sq
-
-	for {
-		var p = c.RandomPoint()
-		var mp = c.OrderBG(p)
-		var n []int64
-
-		for c := nMin; c <= nMax; c++ {
-			if (c % mp) == 0 {
-				n = append(n, c)
-			}
-		}
-
-		if len(n) == 1 {
-			return n[0]
-		}
-	}
-}
-
 // RandomPoint returns a random point on the curve.
 func (c *Curve) RandomPoint() Point {
-	var x *big.Int
+	var rem = new(big.Int)
 	var p Point
 	var err error
 
-	if (c.F.P() % 4) != 3 {
+	rem.Mod(c.F.P(), big.NewInt(4))
+	if rem.Int64() != 3 {
 		// Can not calculate square root on this prime field.
 		panic(c.F.P())
 	}
 
 	for {
-		x, err = rand.Int(rand.Reader, big.NewInt(c.F.P()))
+		p.X, err = rand.Int(rand.Reader, c.F.P())
 		if err != nil {
 			panic(err)
 		}
-		p.X = x.Int64()
 		p.Y, err = c.Y(p.X)
 		if err != nil {
 			continue
@@ -278,15 +255,14 @@ func (c *Curve) RandomPoint() Point {
 			return p
 		}
 	}
-
 }
 
 // Y returns the (positive) y coordinate on the curve for a given x
 // coordinate. If x is not on the curve, an error is returned.
-func (c *Curve) Y(x int64) (int64, error) {
+func (c *Curve) Y(x *big.Int) (*big.Int, error) {
 	// Y^2 = X^3 + ax + b
-	var y int64
-	var rhs = c.F.Exponentiate(x, 3)
+	var y *big.Int
+	var rhs = c.F.Exponentiate(x, big.NewInt(3))
 	var err error
 
 	rhs = c.F.Add(rhs, c.F.Multiply(c.A, x))
@@ -294,9 +270,9 @@ func (c *Curve) Y(x int64) (int64, error) {
 
 	y, err = c.F.Sqrt(rhs)
 	if err != nil {
-		var msg = "x: %d does not appear to be on the curve %w"
+		var msg = "x: %s does not appear to be on the curve %w"
 
-		return 0, fmt.Errorf(msg, x, err)
+		return nil, fmt.Errorf(msg, x, err)
 	}
 
 	return y, nil
@@ -306,7 +282,10 @@ func (c *Curve) Y(x int64) (int64, error) {
 // If p and q are the some point, p is doubled.
 func (c *Curve) Add(p, q Point) Point {
 	var r Point
-	var m int64
+	var m *big.Int
+	var inv *big.Int
+	var neg = new(big.Int)
+	var err error
 
 	if p.Inf {
 		return q
@@ -317,55 +296,46 @@ func (c *Curve) Add(p, q Point) Point {
 	}
 
 	if p.Equal(q) {
-		var inv int64
-		var err error
-
-		m = c.F.Multiply(3, c.F.Multiply(p.X, p.X))
+		m = c.F.Multiply(big.NewInt(3), c.F.Multiply(p.X, p.X))
 		m = c.F.Add(m, c.A)
-		inv = c.F.Multiply(2, p.Y)
+		inv = c.F.Multiply(big.NewInt(2), p.Y)
 
 		inv, err = c.F.Inverse(inv)
 		if err != nil {
 			// infinite slope
 			return Point{Inf: true}
 		}
-
-		m = c.F.Multiply(m, inv)
 	} else {
-		var inv int64
-		var err error
-
-		m = c.F.Add(q.Y, -p.Y)
-		inv = c.F.Add(q.X, -p.X)
+		m = c.F.Add(q.Y, neg.Neg(p.Y))
+		inv = c.F.Add(q.X, neg.Neg(p.X))
 		inv, err = c.F.Inverse(inv)
 		if err != nil {
 			// infinite slope
 			return Point{Inf: true}
 		}
-
-		m = c.F.Multiply(m, inv)
 	}
+	m = c.F.Multiply(m, inv)
 
 	r.X = c.F.Multiply(m, m)
-	r.X = c.F.Add(r.X, -p.X)
-	r.X = c.F.Add(r.X, -q.X)
+	r.X = c.F.Add(r.X, neg.Neg(p.X))
+	r.X = c.F.Add(r.X, neg.Neg(q.X))
 
-	r.Y = c.F.Add(p.X, -r.X)
+	r.Y = c.F.Add(p.X, neg.Neg(r.X))
 	r.Y = c.F.Multiply(r.Y, m)
-	r.Y = c.F.Add(r.Y, -p.Y)
+	r.Y = c.F.Add(r.Y, neg.Neg(p.Y))
 
 	return r
 }
 
 // ScalarM calculates the scalar multiplication of a point.
-// This function is the meat of ec cryptography. Solving the inverse:
+// This function is the meat of ecdsa. Solving the inverse:
 // xP = P' for a known P and P' is the discrete logarithm problem for
 // elliptic curves.
-func (c *Curve) ScalarM(k int64, p Point) Point {
+func (c *Curve) ScalarM(k *big.Int, p Point) Point {
 	var r = Point{Inf: true}
 
-	for b := 0; b < field.BitLength; b++ {
-		if (k & int64(1<<b)) != 0 {
+	for b := range c.F.BitLen() {
+		if k.Bit(b) == 1 {
 			r = c.Add(r, p)
 		}
 
@@ -381,213 +351,11 @@ func (c *Curve) Valid(p Point) bool {
 		return true
 	}
 
-	var lhs = c.F.Exponentiate(p.Y, 2)
-	var rhs = c.F.Exponentiate(p.X, 3)
+	var lhs = c.F.Exponentiate(p.Y, big.NewInt(2))
+	var rhs = c.F.Exponentiate(p.X, big.NewInt(3))
 	rhs = c.F.Add(rhs, c.F.Multiply(c.A, p.X))
 	rhs = c.F.Add(rhs, c.B)
-	var valid = lhs == rhs
+	var eq = lhs.Cmp(rhs)
 
-	return valid
-}
-
-// Order calculates the order for the provided point.
-// The order is the cardinality of the set of points that which can be
-// reached by multiplying p with a scalar.
-func (c *Curve) Order(p Point) int64 {
-	var order int64
-	var cp Point
-	var pp = p
-
-	start := time.Now()
-	for {
-		order++
-
-		cp = c.Add(pp, p)
-		if cp == p {
-			// We reached our starting point
-			return order
-		}
-
-		pp = cp
-
-		// 2*P may overflow if P is large.
-		var z = big.NewInt(c.F.P())
-		z.Lsh(z, 2)
-		var o = big.NewInt(order)
-		if o.Cmp(z) > 0 {
-			panic(order)
-		}
-
-		if (order % 1000000) == 0 {
-			dur := time.Since(start)
-			searched := float64(order) / float64(c.F.P())
-			fmt.Printf("Finished %f in %s\n", searched, dur)
-			start = time.Now()
-		}
-	}
-
-	return 0
-}
-
-type job struct{
-	start, stop int64
-	ctx context.Context
-	c chan jobRes
-	pj []Point
-	q Point
-	p Point
-}
-
-type jobRes struct {
-	mp, j int64
-}
-
-// OrderBG computes the order of a point on the curve using
-// Baby-step giant-step
-func (c *Curve) OrderBG(p Point) int64 {
-	// TODO: verify m against the size of the limit imposed by
-	// Hasse's theoereom (seems to be 1/4 of the expected size).
-	var f = math.Sqrt(math.Sqrt(float64(c.F.P())))
-	var m = int64(math.Ceil(f + 0.5)) + 1
-	var pj = make([]Point, m)
-	var q = c.ScalarM(c.F.P() + 1, p)
-	var mp int64 = -1
-
-	// Precompute pj = j * p for j in [0, m]
-	for j := int64(0); j < m; j++ {
-		pj[j] = c.ScalarM(j, p)
-	}
-
-	// Found a point pj that satisfies
-	// (q + k*2*m*p).X = pj.X
-	var chunk = c.F.P() / Parallel
-	var res = make(chan jobRes, 1)
-
-	ctx, stop := context.WithCancel(context.Background())
-
-	for i := int64(0); i < Parallel; i++ {
-		var job = job{
-			start: i * chunk,
-			stop: (i + 1) * chunk,
-			ctx: ctx,
-			c: res,
-			pj: pj,
-			q: q,
-			p: p,
-		}
-
-		// Let the last one do a bit of extra work
-		if i == (Parallel - 1) {
-			job.stop = c.F.P()
-		}
-		go c.approxOrder(&job)
-	}
-
-	var jr = <- res
-	// Got a value, stop all goroutines
-	stop()
-
-	// (mp +/- j)*p is now the identity element
-	var id Point
-
-	id = c.ScalarM(jr.mp + jr.j, p)
-	if id.Inf {
-		mp = jr.mp + jr.j
-	} else {
-		mp = jr.mp - jr.j
-	}
-
-	// mp may be a composite, find the minimal value satisfying
-	// mp * p = identity element
-	var pfs = smath.PrimeFactors(mp)
-	for i := 0; i < len(pfs); {
-		var s = mp / pfs[i]
-
-		// Residual is smaller than current prime factor
-		if s == 0 {
-			break
-		}
-
-		id = c.ScalarM(s, p)
-		if id.Inf {
-			mp = s
-		} else {
-			i++
-		}
-	}
-	// mp is now the order of point p
-	return mp
-}
-
-// This does not work yet...
-func (c *Curve) approxOrder2(job *job) {
-	var m = int64(len(job.pj))
-	var q = c.ScalarM(2*m+1, job.p)
-	var r = job.q
-
-	for i := int64(0); i < m; i++ {
-		var cand = c.Add(r, c.ScalarM(i, q))
-
-		for j := int64(0); j < m; j++ {
-			if cand.X < 0 {
-				fmt.Println("cand")
-			}
-			if job.pj[j].X < 0 {
-				fmt.Println("job")
-			}
-			if cand.X == job.pj[j].X {
-				var mp = c.F.P() + 1 + (2 * m) * i - j
-
-				fmt.Printf("done(%d): found %d %d\n", i, mp, j)
-				// We found a valid point
-				job.c <- jobRes{
-					mp: mp,
-					j: j,
-				}
-				return
-			}
-		}
-	}
-}
-
-func (c *Curve) approxOrder(job *job) {
-	var cnt = 0
-	var m = int64(len(job.pj))
-
-	var start = time.Now()
-	fmt.Printf("start job %d -> %d\n", job.start, job.stop)
-	for k := job.start; k < job.stop; k++ {
-		var cand Point
-
-		cand = c.Add(job.q, c.ScalarM(k * 2 * m, job.p))
-
-		for j := int64(0); j < m; j++ {
-			if cand.X == job.pj[j].X {
-				var mp = c.F.P() + 1 + (k * 2 * m)
-
-				fmt.Printf("done(%d): found %d %d\n", k, mp, j)
-				// We found a valid point
-				job.c <- jobRes{
-					mp: mp,
-					j: j,
-				}
-				return
-			}
-		}
-
-		cnt++
-		if (cnt % 100000) == 0 {
-			if job.ctx.Err() != nil {
-				// Context is cancelled
-				return
-			}
-
-			fmt.Printf("Tried %d points in %s %f\n",
-				cnt,
-				time.Since(start),
-				float32(job.stop - job.start) / float32(cnt),
-			)
-			start = time.Now()
-		}
-	}
+	return eq == 0
 }

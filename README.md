@@ -1,7 +1,8 @@
 # Simple signature implementation
 
 :warning: This project should not be used for anything else than
-educational purposes.
+educational purposes. Entire code base in inherently non-constant
+time.
 
 This package imlements elliptic curve generation, ECDSA signing and
 verification. It was written with the only purpose of education of the

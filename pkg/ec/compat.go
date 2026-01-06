@@ -17,11 +17,11 @@ var _ elliptic.Curve = &CompatCurve{}
 func NewCompatCurve(c *Curve) *CompatCurve {
 	var cc = CompatCurve{
 		cp: &elliptic.CurveParams{
-			P:       big.NewInt(c.F.P()),
-			N:       big.NewInt(c.N),
-			B:       big.NewInt(c.B),
-			Gx:      big.NewInt(c.G.X),
-			Gy:      big.NewInt(c.G.Y),
+			P:       c.F.P(),
+			N:       c.N,
+			B:       c.B,
+			Gx:      c.G.X,
+			Gy:      c.G.Y,
 			BitSize: c.BS,
 			Name:    "CompatCurve",
 		},

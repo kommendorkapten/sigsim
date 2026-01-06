@@ -1,26 +1,26 @@
 package math
 
-// PrimeFactors returns an ordered list of the prime factors using
-// a very naive algorithm.
 func PrimeFactors(n int64) []int64 {
 	var pfs []int64
 
-	// The easy one first
-	for n % 2 == 0 {
+	// Get the number of 2s that divide n
+	for n%2 == 0 {
 		pfs = append(pfs, 2)
-		n /= 2
+		n = n / 2
 	}
 
-	// n is odd, so skip even numbers
+	// n must be odd at this point. so we can skip one element
+	// (note i = i + 2)
 	for i := int64(3); i*i <= n; i = i + 2 {
-		// prime factors can be repeated
+		// while i divides n, append i and divide n
 		for n%i == 0 {
 			pfs = append(pfs, i)
-			n /= i
+			n = n / i
 		}
 	}
 
-	// if n is prime, return it
+	// This condition is to handle the case when n is a prime number
+	// greater than 2
 	if n > 2 {
 		pfs = append(pfs, n)
 	}
